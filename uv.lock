@@ -603,7 +603,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "mrlesmithjr-mcp-ynab-tools"
-version = "1.0.387"
+version = "1.0.388"
 source = { editable = "packages/ynab-tools" }
 dependencies = [
     { name = "mcp" },
