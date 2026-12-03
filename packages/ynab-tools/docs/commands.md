@@ -254,6 +254,28 @@ ynab transfers              # Last 30 days
 ynab transfers --days 60    # Last 60 days
 ```
 
+### Missing transfer audit (`--audit`)
+
+Finds money moved between two of your own accounts that was recorded as an ordinary outflow in one account and an inflow in the other, instead of as a YNAB transfer. These pairs inflate income and spending reports. When the two sides use different categories, they also leave money in the wrong category.
+
+Read-only: it reads the local DB and makes no API calls. Run `ynab sync` first for current data.
+
+A candidate pair is two non-transfer transactions in different accounts with exactly opposite amounts, dated at most 3 days apart. A matching amount alone doesn't count, since reimbursements and coincidental refunds match too. A pair is flagged only when payee or memo text points at a transfer: a payee starting with "To"/"From", the word "transfer"/"xfer", or the other account's last-4 digits or type ("savings", "checking"). The others are counted as amount-only matches and listed only with `--all`.
+
+The report also shows the category impact of converting every flagged pair. Pairs with the same category on both sides cancel out. Pairs with different categories move money between categories, which usually means a matching move to or from Ready to Assign.
+
+```bash
+ynab transfers --audit              # Last 12 months
+ynab transfers --audit --months 36  # Longer lookback
+ynab transfers --audit --all        # Also list amount-only matches for review
+
+# Audit another plan (e.g. a family member's) in its own data directory
+YNAB_DATA_DIR=~/.local/share/ynab-tools-other YNAB_PLAN_ID=<plan-id> ynab sync
+YNAB_DATA_DIR=~/.local/share/ynab-tools-other YNAB_PLAN_ID=<plan-id> ynab transfers --audit
+```
+
+The audit doesn't fix anything itself. To fix a pair in YNAB, change the payee on one side to `Transfer : <other account>`, then delete the other side's original row.
+
 ---
 
 ## `ynab balance` - Category Balance Lookup
