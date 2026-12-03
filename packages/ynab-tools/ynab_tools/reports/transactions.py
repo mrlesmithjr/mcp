@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import re
 import sqlite3
 from datetime import datetime
 
@@ -363,6 +364,177 @@ def run_transfers(days: int = 30) -> None:
         print()
         print("Note: On-budget transfers are normally 'Uncategorized' in YNAB.")
         print("      Only debt account payments without a category need attention.")
+    finally:
+        conn.close()
+
+
+# Payee text that says "this row moved money between my own accounts". Word boundaries
+# keep vendor names like "READY2TRANSFERDTF" from matching.
+_TRANSFER_WORD_RE = re.compile(r"\b(transfer|xfer|trnsfr)\b", re.IGNORECASE)
+_TO_FROM_RE = re.compile(r"^\s*(to|from)\b", re.IGNORECASE)
+_ACCOUNT_WORDS = ("checking", "savings", "share", "money market")
+_PAIR_MAX_DAYS = 3
+
+
+def _account_hints(account_name: str) -> tuple[set[str], set[str]]:
+    """Last-4-style digit groups and account-type words that identify an account in payee text."""
+    name = (account_name or "").lower()
+    digits = set(re.findall(r"\b\d{4}\b", name))
+    words = {w for w in _ACCOUNT_WORDS if w in name}
+    return digits, words
+
+
+def _transfer_evidence(row: sqlite3.Row, other_account: str) -> list[str]:
+    """Reasons a row looks like one side of a transfer to other_account (empty if none)."""
+    text = " ".join(filter(None, (row["payee_name"], row["import_payee_name_original"], row["memo"])))
+    reasons = []
+    if _TO_FROM_RE.search(row["payee_name"] or ""):
+        reasons.append("to/from payee")
+    if _TRANSFER_WORD_RE.search(text):
+        reasons.append("'transfer' in payee")
+    digits, words = _account_hints(other_account)
+    lowered = text.lower()
+    if any(re.search(rf"\b{d}\b", lowered) for d in digits) or any(w in lowered for w in words):
+        reasons.append("names other account")
+    return reasons
+
+
+def find_missing_transfers(conn: sqlite3.Connection, since: str) -> tuple[list[dict], list[dict]]:
+    """Pair non-transfer rows that look like money moved between two of the user's accounts.
+
+    A candidate pair is two non-transfer transactions in different accounts with exactly
+    opposite amounts, dated within _PAIR_MAX_DAYS of each other. Amount alone is weak
+    evidence - reimbursements and coincidental refunds match too - so pairs are split into
+    "likely" (payee/memo text points at a transfer) and "amount-only" matches.
+
+    Each row is used in at most one pair; likely pairs and closer dates win.
+
+    Returns (likely, amount_only), each a list of dicts with "out"/"in" rows,
+    "days_apart" and "reasons".
+    """
+    rows = conn.execute(
+        """
+        SELECT t.id, t.date, t.amount, t.memo, t.account_id, t.account_name, t.payee_name,
+               t.import_payee_name_original, t.category_name, a.on_budget
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.deleted = 0
+          AND t.transfer_account_id IS NULL
+          AND t.amount <> 0
+          AND t.date >= ?
+          AND COALESCE(t.category_name, '') NOT IN ('Split', 'Split (Multiple Categories...)')
+        ORDER BY t.date
+    """,
+        (since,),
+    ).fetchall()
+
+    inflows: dict[float, list[sqlite3.Row]] = {}
+    for r in rows:
+        if r["amount"] > 0:
+            inflows.setdefault(round(r["amount"], 2), []).append(r)
+
+    candidates = []
+    for out in rows:
+        if out["amount"] >= 0:
+            continue
+        out_date = datetime.strptime(out["date"], "%Y-%m-%d")
+        for inn in inflows.get(round(-out["amount"], 2), []):
+            if inn["account_id"] == out["account_id"]:
+                continue
+            days = abs((datetime.strptime(inn["date"], "%Y-%m-%d") - out_date).days)
+            if days > _PAIR_MAX_DAYS:
+                continue
+            reasons = sorted(
+                set(_transfer_evidence(out, inn["account_name"])) | set(_transfer_evidence(inn, out["account_name"]))
+            )
+            candidates.append({"out": out, "in": inn, "days_apart": days, "reasons": reasons})
+
+    candidates.sort(key=lambda c: (not c["reasons"], c["days_apart"], c["out"]["date"]))
+    used: set[str] = set()
+    likely, amount_only = [], []
+    for c in candidates:
+        if c["out"]["id"] in used or c["in"]["id"] in used:
+            continue
+        used.update((c["out"]["id"], c["in"]["id"]))
+        (likely if c["reasons"] else amount_only).append(c)
+
+    for pairs in (likely, amount_only):
+        pairs.sort(key=lambda c: c["out"]["date"])
+    return likely, amount_only
+
+
+def _conversion_impact(pairs: list[dict]) -> dict[str, float]:
+    """Net change per category if each pair became a real transfer.
+
+    A transfer between two on-budget accounts carries no category, so both sides'
+    category activity goes away. A transfer to or from a tracking account keeps the
+    on-budget side's category, so it changes nothing.
+    """
+    impact: dict[str, float] = {}
+    for c in pairs:
+        if not (c["out"]["on_budget"] and c["in"]["on_budget"]):
+            continue
+        for side in (c["out"], c["in"]):
+            cat = side["category_name"] or "Uncategorized"
+            impact[cat] = impact.get(cat, 0.0) - side["amount"]
+    return {k: round(v, 2) for k, v in impact.items() if abs(v) >= 0.005}
+
+
+def run_transfer_audit(months: int = 12, show_all: bool = False) -> None:
+    """Find likely transfers between your own accounts that were recorded as income and spending.
+
+    Read-only: reports from the local DB and never calls the YNAB API.
+    """
+    conn = get_connection()
+    try:
+        init_db(conn)
+        since = conn.execute("SELECT date('now', ?)", (f"-{months} months",)).fetchone()[0]
+        likely, amount_only = find_missing_transfers(conn, since)
+
+        print(f"Missing Transfer Audit (since {since}, read-only)")
+        print("=" * 100)
+        print(f"Likely missing transfers: {len(likely)} pairs")
+        print(f"Amount-only matches (not flagged - usually reimbursements or coincidences): {len(amount_only)}")
+
+        if likely:
+            groups: dict[tuple[str, str], list[dict]] = {}
+            for c in likely:
+                groups.setdefault((c["out"]["account_name"], c["in"]["account_name"]), []).append(c)
+            print("\nBy account (money out -> money in):")
+            for (out_acct, in_acct), pairs in sorted(groups.items(), key=lambda g: -len(g[1])):
+                total = sum(c["in"]["amount"] for c in pairs)
+                first, last = pairs[0]["out"]["date"][:7], pairs[-1]["out"]["date"][:7]
+                print(f"  {len(pairs):>3} pairs  ${total:>11,.2f}  {first} to {last}  {out_acct} -> {in_acct}")
+
+        def _print_pairs(title: str, pairs: list[dict]) -> None:
+            print(f"\n{title}")
+            print(f"  {'Date':<11} {'Amount':>10}  {'Out of':<24} {'Payee':<22} {'Into':<24} {'Payee':<22} Why")
+            print("  " + "-" * 140)
+            for c in pairs:
+                o, i = c["out"], c["in"]
+                print(
+                    f"  {o['date']:<11} ${i['amount']:>9,.2f}  {o['account_name'][:24]:<24} "
+                    f"{(o['payee_name'] or '')[:22]:<22} {i['account_name'][:24]:<24} "
+                    f"{(i['payee_name'] or '')[:22]:<22} {', '.join(c['reasons']) or '-'}"
+                )
+
+        if likely:
+            _print_pairs("Likely missing transfers:", likely)
+            impact = _conversion_impact(likely)
+            print("\nCategory impact if all likely pairs became transfers:")
+            if impact:
+                for cat, delta in sorted(impact.items()):
+                    print(f"  {cat:<40} {'+' if delta > 0 else '-'}${abs(delta):,.2f}")
+                print("  (Category balances roll forward, so expect Ready to Assign to need a matching move.)")
+            else:
+                print("  None - both sides of every pair use the same category, so they cancel out.")
+            print("\nTo fix one in YNAB: change the payee on one side to 'Transfer : <other account>',")
+            print("then delete the other side's original row. YNAB creates the matching transfer.")
+
+        if show_all and amount_only:
+            _print_pairs("Amount-only matches (shown for review, not flagged):", amount_only)
+        elif amount_only:
+            print("\nUse --all to list the amount-only matches.")
     finally:
         conn.close()
 

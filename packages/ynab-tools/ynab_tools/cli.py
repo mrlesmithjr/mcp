@@ -96,6 +96,13 @@ def main():
     # ── transfers ──
     xfer_p = sub.add_parser("transfers", help="Recent account transfers")
     xfer_p.add_argument("--days", type=int, default=30, help="Days of history (default: 30)")
+    xfer_p.add_argument(
+        "--audit",
+        action="store_true",
+        help="Find likely transfers recorded as income/spending instead of transfers (read-only)",
+    )
+    xfer_p.add_argument("--months", type=int, default=12, help="Audit lookback in months (default: 12)")
+    xfer_p.add_argument("--all", action="store_true", dest="show_all", help="Audit: also list amount-only matches")
 
     # ── summary ──
     summary_p = sub.add_parser("summary", help="Monthly income vs spending vs net over time")
@@ -564,9 +571,14 @@ def main():
         run_balance(category=args.category)
 
     elif args.command == "transfers":
-        from .reports.transactions import run_transfers
+        if args.audit:
+            from .reports.transactions import run_transfer_audit
 
-        run_transfers(days=args.days)
+            run_transfer_audit(months=args.months, show_all=args.show_all)
+        else:
+            from .reports.transactions import run_transfers
+
+            run_transfers(days=args.days)
 
     elif args.command == "summary":
         from .reports.summary import run_summary

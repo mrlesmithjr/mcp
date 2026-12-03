@@ -235,17 +235,17 @@ class TestShouldSkipGroup:
         assert should_skip_group("Savings") is False
 
     def test_user_excluded_group_skipped(self, monkeypatch):
-        monkeypatch.setenv("YNAB_EXCLUDED_GROUPS", "Business - Methodical Cloud,Business - Quirkywerks")
-        assert should_skip_group("Business - Methodical Cloud") is True
-        assert should_skip_group("Business - Quirkywerks") is True
+        monkeypatch.setenv("YNAB_EXCLUDED_GROUPS", "Business - Consulting LLC,Business - Craft Shop")
+        assert should_skip_group("Business - Consulting LLC") is True
+        assert should_skip_group("Business - Craft Shop") is True
 
     def test_user_excluded_group_not_in_env_not_skipped(self, monkeypatch):
         monkeypatch.delenv("YNAB_EXCLUDED_GROUPS", raising=False)
-        assert should_skip_group("Business - Methodical Cloud") is False
+        assert should_skip_group("Business - Consulting LLC") is False
 
     def test_user_excluded_group_whitespace_trimmed(self, monkeypatch):
-        monkeypatch.setenv("YNAB_EXCLUDED_GROUPS", " Business - Quirkywerks , Savings ")
-        assert should_skip_group("Business - Quirkywerks") is True
+        monkeypatch.setenv("YNAB_EXCLUDED_GROUPS", " Business - Craft Shop , Savings ")
+        assert should_skip_group("Business - Craft Shop") is True
         assert should_skip_group("Savings") is True
 
 

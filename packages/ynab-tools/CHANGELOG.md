@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **`ynab transfers --audit`: read-only missing-transfer audit.** Finds moves between
+  your own accounts that were recorded as an outflow and an inflow instead of a YNAB
+  transfer. Pairs rows by opposite amount within 3 days, flags only pairs whose payee or
+  memo points at a transfer, and shows the category impact of converting them.
+  Amount-only matches, usually reimbursements, are listed with `--all`. Makes no API
+  calls. See `docs/commands.md`.
+
 ### Fixed
 
 - **Sync now reconciles transactions against YNAB's authoritative list** — YNAB

@@ -3,7 +3,7 @@
 Guidance for Claude Code when working in the `mcp` uv workspace.
 
 **Status**: ACTIVE
-**Last Updated**: 2026-10-26
+**Last Updated**: 2026-12-03
 
 ---
 
@@ -18,6 +18,13 @@ contacts, homeops, imessage, launchd, lawnops, mail, nextdns, obsidian-search,
 sheets, unifi, weather) were unused after the 2026-08-10 tool retirement and were
 removed on 2026-10-26. Each one's last code is preserved at its
 `<slug>-v<version>` release tag; `git show <tag>:packages/<slug>/...` recovers it.
+
+**This repo is public.** Never put real household data in tests, docs, examples,
+changelogs or commit messages: no real people's names, business names, account
+names or numbers, plan IDs, or dollar amounts copied from a real budget. Use
+generic placeholders (`Person A`, `Business - Craft Shop`, `Bank Checking – 1111`,
+round example amounts). Commits use the GitHub no-reply address set in this
+repo's local git config.
 
 ---
 

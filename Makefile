@@ -175,14 +175,13 @@ release: check-common-published
 	TITLE="Release: $$(date +%Y-%m-%d)"; \
 	PR_OUTPUT=$$(gh pr create --repo $(REPO) --base main --head develop --title "$$TITLE" --body "Marketplace release." 2>&1); \
 	if [ $$? -ne 0 ]; then \
-		if echo "$$PR_OUTPUT" | grep -qi "already exists"; then \
-			PR_NUM=$$(gh pr list --repo $(REPO) --base main --head develop --json number --jq '.[0].number'); \
-			echo "[release] reusing existing PR #$$PR_NUM"; \
+		if echo "$$PR_OUTPUT" | grep -qi "already exists"; then PR_MSG="reusing existing"; \
 		else echo "ERROR: gh pr create failed:"; echo "$$PR_OUTPUT"; exit 1; fi; \
-	else \
-		PR_NUM=$$(echo "$$PR_OUTPUT" | grep -oE '[0-9]+$$'); \
-		echo "[release] PR #$$PR_NUM created"; \
-	fi; \
+	else PR_MSG="created"; fi; \
+	PR_NUM=$$(gh pr list --repo $(REPO) --base main --head develop --state open --json number --jq '.[0].number'); \
+	case "$$PR_NUM" in ''|*[!0-9]*) \
+		echo "ERROR: could not read the release PR number (got '$$PR_NUM') -- not merging."; exit 1;; esac; \
+	echo "[release] PR #$$PR_NUM ($$PR_MSG)"; \
 	if [ -n "$$SKIP_CI" ]; then \
 		echo "[release] SKIP_CI=1 set -- skipping GitHub Actions, verifying locally instead"; \
 		if ! $(MAKE) check; then \
